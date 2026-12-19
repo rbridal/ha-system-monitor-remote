@@ -33,7 +33,9 @@ class RemoteMonitorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last = 0.0
         self._online = False
         self.async_add_sensors = None
+        self.async_add_binary_sensors = None
         self._known: set[str] = set()
+        self._known_binary: set[str] = set()
 
     async def async_start(self) -> None:
         self._unsubs.append(
@@ -69,23 +71,35 @@ class RemoteMonitorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.async_set_update_error(UpdateFailed("agent offline"))
 
     def _ensure_dynamic(self, payload: dict[str, Any]) -> None:
-        if self.async_add_sensors is None:
-            return
-        from .sensor import Ipv4Sensor, FanSensor
+        power = payload.get("power")
+        if not isinstance(power, dict):
+            power = {}
 
-        fresh = []
-        for iface in (payload.get("ipv4") or {}):
-            key = f"ipv4:{iface}"
-            if key not in self._known:
-                self._known.add(key)
-                fresh.append(Ipv4Sensor(self, self.entry, iface))
-        for fan in (payload.get("fans") or {}):
-            key = f"fan:{fan}"
-            if key not in self._known:
-                self._known.add(key)
-                fresh.append(FanSensor(self, self.entry, fan))
-        if fresh:
-            self.async_add_sensors(fresh)
+        if self.async_add_sensors is not None:
+            from .sensor import FanSensor, Ipv4Sensor, power_sensors
+
+            fresh = []
+            for iface in (payload.get("ipv4") or {}):
+                key = f"ipv4:{iface}"
+                if key not in self._known:
+                    self._known.add(key)
+                    fresh.append(Ipv4Sensor(self, self.entry, iface))
+            for fan in (payload.get("fans") or {}):
+                key = f"fan:{fan}"
+                if key not in self._known:
+                    self._known.add(key)
+                    fresh.append(FanSensor(self, self.entry, fan))
+            for sensor in power_sensors(self, self.entry, power, self._known):
+                fresh.append(sensor)
+            if fresh:
+                self.async_add_sensors(fresh)
+
+        if self.async_add_binary_sensors is not None:
+            from .binary_sensor import ac_online_sensors
+
+            fresh_binary = ac_online_sensors(self, self.entry, power, self._known_binary)
+            if fresh_binary:
+                self.async_add_binary_sensors(fresh_binary)
 
     async def _async_update_data(self) -> dict[str, Any]:
         if self._last == 0:

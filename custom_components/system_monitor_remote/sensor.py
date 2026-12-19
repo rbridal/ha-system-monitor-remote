@@ -10,7 +10,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import PERCENTAGE, UnitOfTemperature
+from homeassistant.const import PERCENTAGE, UnitOfPower, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import DeviceInfo, EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -137,3 +137,67 @@ class FanSensor(_Base):
         if self.coordinator.data is None:
             return None
         return (self.coordinator.data.get("fans") or {}).get(self._fan)
+
+
+def _power(data: dict[str, Any] | None) -> dict[str, Any]:
+    if not isinstance(data, dict):
+        return {}
+    power = data.get("power")
+    return power if isinstance(power, dict) else {}
+
+
+class PowerSensor(_Base):
+    def __init__(
+        self,
+        coordinator,
+        entry,
+        key: str,
+        name: str,
+        unit: str | None,
+        device_class: SensorDeviceClass | None = None,
+        measurement: bool = True,
+    ) -> None:
+        super().__init__(coordinator, entry, key, name)
+        self._key = key
+        self._attr_native_unit_of_measurement = unit
+        if device_class is not None:
+            self._attr_device_class = device_class
+        if measurement:
+            self._attr_state_class = SensorStateClass.MEASUREMENT
+
+    @property
+    def native_value(self) -> Any:
+        return _power(self.coordinator.data).get(self._key)
+
+
+def power_sensors(
+    coordinator: RemoteMonitorCoordinator,
+    entry: ConfigEntry,
+    power: dict[str, Any],
+    known: set[str],
+) -> list[PowerSensor]:
+    specs = (
+        ("battery_percent", "Battery", PERCENTAGE, SensorDeviceClass.BATTERY, True),
+        ("battery_status", "Battery Status", None, None, False),
+        ("battery_power_w", "Battery power", UnitOfPower.WATT, SensorDeviceClass.POWER, True),
+    )
+    fresh: list[PowerSensor] = []
+    for key, name, unit, device_class, measurement in specs:
+        if key not in power:
+            continue
+        known_key = f"power:{key}"
+        if known_key in known:
+            continue
+        known.add(known_key)
+        fresh.append(
+            PowerSensor(
+                coordinator,
+                entry,
+                key,
+                name,
+                unit,
+                device_class=device_class,
+                measurement=measurement,
+            )
+        )
+    return fresh
